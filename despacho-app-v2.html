@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Despacho — Control de Clientes y Declaraciones</title>
+
+<!-- Fonts -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+<!-- React -->
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+<!-- Firebase (compat, no build step needed) -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+<style>
+  :root{
+    --ink:#1B2A41;
+    --paper:#FAF7F2;
+    --paper-2:#F1ECE2;
+    --teal:#2F6E6E;
+    --teal-dark:#1F4D4D;
+    --amber:#C77D00;
+    --red:#B5392F;
+    --green:#4F7358;
+    --line:#DFD7C6;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--paper);color:var(--ink);font-family:'Inter',sans-serif;-webkit-font-smoothing:antialiased;}
+  h1,h2,h3,.display{font-family:'Fraunces',serif;}
+  .mono{font-family:'IBM Plex Mono',monospace;}
+  ::selection{background:var(--teal);color:white;}
+
+  /* scrollbar tidy */
+  ::-webkit-scrollbar{width:8px;height:8px;}
+  ::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px;}
+
+  button{font-family:inherit;cursor:pointer;}
+  input,select,textarea{font-family:inherit;}
+  input:focus,select:focus,textarea:focus,button:focus-visible{
+    outline:2px solid var(--teal);outline-offset:1px;
+  }
+
+  .stamp{
+    display:inline-flex;align-items:center;gap:6px;
+    padding:3px 10px;border-radius:3px;font-size:11px;font-weight:700;
+    letter-spacing:.04em;text-transform:uppercase;border:1.5px solid currentColor;
+    font-family:'IBM Plex Mono',monospace;
+  }
+
+  @media (prefers-reduced-motion: reduce){
+    *{animation-duration:.001ms !important;transition-duration:.001ms !important;}
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const {useState,useEffect,useMemo,useCallback} = React;
+
+/* ============ FIREBASE CONFIG ============
+   Pega aquí tu configuración de Firebase (Proyecto > Configuración > Tus apps > Config).
+   Mientras esté vacío, la app funciona guardando los datos en este navegador (localStorage),
+   así puedes probarla ya mismo. En cuanto pegues tu config, sincroniza en la nube.
+*/
+const firebaseConfig = {
+  apiKey: "AIzaSyCRI_-a-ZGL-LJs29ZZm2_3CFCCi_0CPEk",
+  authDomain: "aplicacion-f1dab.firebaseapp.com",
+  projectId: "aplicacion-f1dab",
+  storageBucket: "aplicacion-f1dab.firebasestorage.app",
+  messagingSenderId: "668099923378",
+  appId: "1:668099923378:web:0f5f1247a26f38ba7928ab"
+};
+
+const CLOUD_ENABLED = !!firebaseConfig.apiKey;
+let db = null;
+if (CLOUD_ENABLED) {
+  firebase.initializeApp(firebaseConfig);
+  db = firebase.firestore();
+}
+
+/* ============ LOCAL STORAGE FALLBACK ============ */
+const LOCAL_KEY_CLIENTS = "despacho_clientes";
+const LOCAL_KEY_DECLS = "despacho_declaraciones";
+
+function loadLocal(key){
+  try { return JSON.parse(localStorage.getItem(key)) || []; } catch(e){ return []; }
+}
+function saveLocal(key, data){
+  localStorage.setItem(key, JSON.stringify(data));
+}
+
+/* ============ HELPERS ============ */
+function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
+
+function daysUntil(dateStr){
+  const today = new Date(); today.setHours(0,0,0,0);
+  const target = new Date(dateStr + "T00:00:00");
+  return Math.round((target - today) / 86400000);
+}
+
+function urgency(decl){
+  if (decl.status === "presentada") return "ok";
+  const d = daysUntil(decl.dueDate);
+  if (d < 0) return "vencida";
+  if (d <= 5) return "proxima";
+  return "pendiente";
+}
+
+const URGENCY_STYLE = {
+  vencida:  { color: "var(--red)",   label: "Vencida" },
+  proxima:  { color: "var(--amber)", label: "Próxima" },
+  pendiente:{ color: "var(--teal)",  label: "Pendiente" },
+  ok:       { color: "var(--green)", label: "Presentada" },
+};
+
+function fmtDate(dateStr){
+  const d = new Date(dateStr + "T00:00:00");
+  return d.toLocaleDateString('es-MX', { day:'2-digit', month:'short', year:'numeric' });
+}
+
+/* ============ MAIN APP ============ */
+function App(){
+  const [tab, setTab] = useState("dashboard");
+  const [clients, setClients] = useState([]);
+  const [decls, setDecls] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [modal, setModal] = useState(null); // {type:'client'|'decl', data:{...}|null}
+
+  // ---- Load data ----
+  useEffect(() => {
+    if (CLOUD_ENABLED) {
+      const unsub1 = db.collection("clients").onSnapshot(snap => {
+        setClients(snap.docs.map(d => ({ id:d.id, ...d.data() })));
+        setLoading(false);
+      });
+      const unsub2 = db.collection("declarations").onSnapshot(snap => {
+        setDecls(snap.docs.map(d => ({ id:d.id, ...d.data() })));
+      });
+      return () => { unsub1(); unsub2(); };
+    } else {
+      setClients(loadLocal(LOCAL_KEY_CLIENTS));
+      setDecls(loadLocal(LOCAL_KEY_DECLS));
+      setLoading(false);
+    }
+  }, []);
+
+  // ---- Persist (local mode only; cloud mode writes directly) ----
+  useEffect(() => { if(!CLOUD_ENABLED && !loading) saveLocal(LOCAL_KEY_CLIENTS, clients); }, [clients]);
+  useEffect(() => { if(!CLOUD_ENABLED && !loading) saveLocal(LOCAL_KEY_DECLS, decls); }, [decls]);
+
+  // ---- CRUD: clients ----
+  const upsertClient = useCallback(async (client) => {
+    if (CLOUD_ENABLED) {
+      const { id, ...data } = client;
+      if (id) await db.collection("clients").doc(id).set(data);
+      else await db.collection("clients").add(data);
+    } else {
+      setClients(prev => {
+        if (client.id) return prev.map(c => c.id === client.id ? client : c);
+        return [...prev, { ...client, id: uid() }];
+      });
+    }
+    setModal(null);
+  }, []);
+
+  const deleteClient = useCallback(async (id) => {
+    if (!confirm("¿Eliminar este cliente y sus declaraciones asociadas?")) return;
+    if (CLOUD_ENABLED) {
+      await db.collection("clients").doc(id).delete();
+      const toDelete = decls.filter(d => d.clientId === id);
+      await Promise.all(toDelete.map(d => db.collection("declarations").doc(d.id).delete()));
+    } else {
+      setClients(prev => prev.filter(c => c.id !== id));
+      setDecls(prev => prev.filter(d => d.clientId !== id));
+    }
+  }, [decls]);
+
+  // ---- CRUD: declarations ----
+  const upsertDecl = useCallback(async (decl) => {
+    if (CLOUD_ENABLED) {
+      const { id, ...data } = decl;
+      if (id) await db.collection("declarations").doc(id).set(data);
+      else await db.collection("declarations").add(data);
+    } else {
+      setDecls(prev => {
+        if (decl.id) return prev.map(d => d.id === decl.id ? decl : d);
+        return [...prev, { ...decl, id: uid() }];
+      });
+    }
+    setModal(null);
+  }, []);
+
+  const deleteDecl = useCallback(async (id) => {
+    if (!confirm("¿Eliminar esta declaración?")) return;
+    if (CLOUD_ENABLED) await db.collection("declarations").doc(id).delete();
+    else setDecls(prev => prev.filter(d => d.id !== id));
+  }, []);
+
+  const toggleStatus = useCallback(async (decl) => {
+    const updated = { ...decl, status: decl.status === "presentada" ? "pendiente" : "presentada" };
+    await upsertDecl(updated);
+  }, [upsertDecl]);
+
+  const clientName = useCallback((id) => clients.find(c => c.id === id)?.name || "—", [clients]);
+
+  if (loading) {
+    return <div style={{display:"flex",height:"100vh",alignItems:"center",justifyContent:"center",color:"var(--teal)"}}>Cargando…</div>;
+  }
+
+  return (
+    <div style={{minHeight:"100vh"}}>
+      <Header tab={tab} setTab={setTab} cloudEnabled={CLOUD_ENABLED} />
+      <main style={{maxWidth:960, margin:"0 auto", padding:"20px 16px 80px"}}>
+        {tab === "dashboard" && <Dashboard decls={decls} clientName={clientName} toggleStatus={toggleStatus} setModal={setModal} clients={clients} />}
+        {tab === "clientes" && <ClientsView clients={clients} decls={decls} setModal={setModal} deleteClient={deleteClient} />}
+        {tab === "declaraciones" && <DeclsView decls={decls} clients={clients} clientName={clientName} setModal={setModal} deleteDecl={deleteDecl} toggleStatus={toggleStatus} />}
+      </main>
+
+      {modal?.type === "client" && (
+        <ClientModal data={modal.data} onSave={upsertClient} onClose={() => setModal(null)} />
+      )}
+      {modal?.type === "decl" && (
+        <DeclModal data={modal.data} clients={clients} onSave={upsertDecl} onClose={() => setModal(null)} />
+      )}
+    </div>
+  );
+}
+
+/* ============ HEADER ============ */
+function Header({ tab, setTab, cloudEnabled }){
+  const tabs = [
+    { id:"dashboard", label:"Panel" },
+    { id:"clientes", label:"Clientes" },
+    { id:"declaraciones", label:"Declaraciones" },
+  ];
+  return (
+    <header style={{borderBottom:"1px solid var(--line)", background:"var(--paper)", position:"sticky", top:0, zIndex:10}}>
+      <div style={{maxWidth:960, margin:"0 auto", padding:"18px 16px 0"}}>
+        <div style={{display:"flex", justifyContent:"space-between", alignItems:"baseline", flexWrap:"wrap", gap:8}}>
+          <h1 className="display" style={{margin:0, fontSize:22, fontWeight:700, color:"var(--ink)"}}>Libro Mayor</h1>
+          <span className="mono" style={{fontSize:11, color: cloudEnabled ? "var(--green)" : "var(--amber)", textTransform:"uppercase", letterSpacing:".05em"}}>
+            {cloudEnabled ? "● Sincronizado en la nube" : "● Guardado local (sin nube)"}
+          </span>
+        </div>
+        <nav style={{display:"flex", gap:4, marginTop:14}}>
+          {tabs.map(t => (
+            <button key={t.id} onClick={() => setTab(t.id)}
+              style={{
+                padding:"8px 14px", border:"none", background:"transparent",
+                borderBottom: tab===t.id ? "2px solid var(--teal)" : "2px solid transparent",
+                color: tab===t.id ? "var(--ink)" : "#8A8272",
+                fontWeight: tab===t.id ? 600 : 500, fontSize:14
+              }}>
+              {t.label}
+            </button>
+          ))}
+        </nav>
+      </div>
+    </header>
+  );
+}
+
+/* ============ DASHBOARD ============ */
+function Dashboard({ decls, clientName, toggleStatus, setModal, clients }){
+  const sorted = useMemo(() => {
+    return [...decls]
+      .filter(d => d.status !== "presentada")
+      .sort((a,b) => new Date(a.dueDate) - new Date(b.dueDate));
+  }, [decls]);
+
+  const counts = useMemo(() => {
+    const c = { vencida:0, proxima:0, pendiente:0 };
+    decls.forEach(d => { if (d.status !== "presentada"){ const u = urgency(d); if(c[u]!==undefined) c[u]++; } });
+    return c;
+  }, [decls]);
+
+  return (
+    <div>
+      <div style={{display:"grid", gridTemplateColumns:"repeat(3, 1fr)", gap:10, marginBottom:24}}>
+        <StatCard label="Vencidas" value={counts.vencida} color="var(--red)" />
+        <StatCard label="Próx. 5 días" value={counts.proxima} color="var(--amber)" />
+        <StatCard label="Pendientes" value={counts.pendiente} color="var(--teal)" />
+      </div>
+
+      <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:10}}>
+        <h2 className="display" style={{fontSize:18, margin:0}}>Próximas declaraciones</h2>
+        <button onClick={() => setModal({type:"decl", data:null})}
+          style={{border:"1px solid var(--teal)", background:"var(--teal)", color:"white", borderRadius:4, padding:"6px 12px", fontSize:13, fontWeight:600}}>
+          + Nueva
+        </button>
+      </div>
+
+      {clients.length === 0 && (
+        <EmptyState text="Todavía no tienes clientes. Agrega uno desde la pestaña Clientes para empezar a registrar declaraciones." />
+      )}
+      {clients.length > 0 && sorted.length === 0 && (
+        <EmptyState text="No hay declaraciones pendientes. Todo al día." />
+      )}
+
+      <div>
+        {sorted.map(d => (
+          <DeclRow key={d.id} decl={d} clientName={clientName(d.clientId)} toggleStatus={toggleStatus} onEdit={() => setModal({type:"decl", data:d})} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function StatCard({ label, value, color }){
+  return (
+    <div style={{border:"1px solid var(--line)", borderRadius:6, padding:"12px 14px", background:"white"}}>
+      <div className="mono" style={{fontSize:26, fontWeight:600, color}}>{value}</div>
+      <div style={{fontSize:12, color:"#7A7364", marginTop:2}}>{label}</div>
+    </div>
+  );
+}
+
+function EmptyState({ text }){
+  return (
+    <div style={{border:"1px dashed var(--line)", borderRadius:6, padding:"28px 16px", textAlign:"center", color:"#8A8272", fontSize:14}}>
+      {text}
+    </div>
+  );
+}
+
+function DeclRow({ decl, clientName, toggleStatus, onEdit }){
+  const u = urgency(decl);
+  const style = URGENCY_STYLE[u];
+  const d = daysUntil(decl.dueDate);
+  let dayLabel;
+  if (decl.status === "presentada") dayLabel = "Presentada";
+  else if (d < 0) dayLabel = `Vencida hace ${Math.abs(d)}d`;
+  else if (d === 0) dayLabel = "Vence hoy";
+  else dayLabel = `En ${d}d`;
+
+  return (
+    <div style={{
+      display:"flex", alignItems:"center", gap:12, padding:"12px 10px",
+      borderLeft:`3px solid ${style.color}`, background:"white", marginBottom:6, borderRadius:4,
+      border:"1px solid var(--line)", borderLeftWidth:3, borderLeftColor:style.color
+    }}>
+      <input type="checkbox" checked={decl.status === "presentada"} onChange={() => toggleStatus(decl)}
+        style={{width:18, height:18, accentColor:"var(--teal)", flexShrink:0}} />
+      <div style={{flex:1, minWidth:0, cursor:"pointer"}} onClick={onEdit}>
+        <div style={{fontWeight:600, fontSize:14, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis"}}>{clientName}</div>
+        <div style={{fontSize:12, color:"#7A7364"}}>{decl.type} · {decl.period}</div>
+      </div>
+      <div style={{textAlign:"right", flexShrink:0}}>
+        <div className="mono" style={{fontSize:12, color:style.color, fontWeight:600}}>{dayLabel}</div>
+        <div className="mono" style={{fontSize:11, color:"#8A8272"}}>{fmtDate(decl.dueDate)}</div>
+      </div>
+    </div>
+  );
+}
+
+/* ============ CLIENTES ============ */
+function ClientsView({ clients, decls, setModal, deleteClient }){
+  return (
+    <div>
+      <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:14}}>
+        <h2 className="display" style={{fontSize:18, margin:0}}>Clientes ({clients.length})</h2>
+        <button onClick={() => setModal({type:"client", data:null})}
+          style={{border:"1px solid var(--teal)", background:"var(--teal)", color:"white", borderRadius:4, padding:"6px 12px", fontSize:13, fontWeight:600}}>
+          + Cliente
+        </button>
+      </div>
+      {clients.length === 0 && <EmptyState text="Agrega tu primer cliente para comenzar." />}
+      {clients.map(c => {
+        const pend = decls.filter(d => d.clientId === c.id && d.status !== "presentada").length;
+        return (
+          <div key={c.id} style={{border:"1px solid var(--line)", borderRadius:6, padding:"12px 14px", background:"white", marginBottom:8}}>
+            <div style={{display:"flex", justifyContent:"space-between", alignItems:"flex-start"}}>
+              <div>
+                <div style={{fontWeight:600, fontSize:15}}>{c.name}</div>
+                {c.rfc && <div className="mono" style={{fontSize:12, color:"#7A7364", marginTop:2}}>{c.rfc}</div>}
+                {c.regimen && <div style={{fontSize:12, color:"#7A7364", marginTop:2}}>{c.regimen}</div>}
+              </div>
+              <div style={{display:"flex", gap:6}}>
+                <button onClick={() => setModal({type:"client", data:c})} style={{border:"none", background:"transparent", color:"var(--teal)", fontSize:13, fontWeight:600}}>Editar</button>
+                <button onClick={() => deleteClient(c.id)} style={{border:"none", background:"transparent", color:"var(--red)", fontSize:13, fontWeight:600}}>Eliminar</button>
+              </div>
+            </div>
+            {pend > 0 && (
+              <span className="stamp" style={{color:"var(--amber)", marginTop:8}}>{pend} pendiente{pend>1?"s":""}</span>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ============ DECLARACIONES ============ */
+function DeclsView({ decls, clients, clientName, setModal, deleteDecl, toggleStatus }){
+  const [filter, setFilter] = useState("todas");
+  const filtered = useMemo(() => {
+    let list = [...decls].sort((a,b) => new Date(a.dueDate) - new Date(b.dueDate));
+    if (filter !== "todas") list = list.filter(d => urgency(d) === filter);
+    return list;
+  }, [decls, filter]);
+
+  return (
+    <div>
+      <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:12, flexWrap:"wrap", gap:8}}>
+        <h2 className="display" style={{fontSize:18, margin:0}}>Declaraciones ({decls.length})</h2>
+        <button onClick={() => setModal({type:"decl", data:null})} disabled={clients.length===0}
+          style={{border:"1px solid var(--teal)", background:"var(--teal)", color:"white", borderRadius:4, padding:"6px 12px", fontSize:13, fontWeight:600, opacity: clients.length===0?0.5:1}}>
+          + Declaración
+        </button>
+      </div>
+
+      <div style={{display:"flex", gap:6, marginBottom:14, flexWrap:"wrap"}}>
+        {["todas","vencida","proxima","pendiente","ok"].map(f => (
+          <button key={f} onClick={() => setFilter(f)}
+            style={{
+              padding:"5px 10px", borderRadius:12, fontSize:12, fontWeight:600,
+              border: filter===f ? "1px solid var(--teal)" : "1px solid var(--line)",
+              background: filter===f ? "var(--teal)" : "white",
+              color: filter===f ? "white" : "#7A7364"
+            }}>
+            {f === "todas" ? "Todas" : URGENCY_STYLE[f].label}
+          </button>
+        ))}
+      </div>
+
+      {clients.length === 0 && <EmptyState text="Agrega un cliente primero desde la pestaña Clientes." />}
+      {clients.length > 0 && filtered.length === 0 && <EmptyState text="No hay declaraciones en este filtro." />}
+
+      {filtered.map(d => (
+        <DeclRow key={d.id} decl={d} clientName={clientName(d.clientId)} toggleStatus={toggleStatus} onEdit={() => setModal({type:"decl", data:d})} />
+      ))}
+    </div>
+  );
+}
+
+/* ============ MODALS ============ */
+function ModalShell({ title, onClose, children }){
+  return (
+    <div style={{position:"fixed", inset:0, background:"rgba(27,42,65,0.45)", display:"flex", alignItems:"flex-end", justifyContent:"center", zIndex:50}} onClick={onClose}>
+      <div onClick={e => e.stopPropagation()} style={{
+        background:"var(--paper)", width:"100%", maxWidth:480, borderRadius:"12px 12px 0 0",
+        padding:"20px 18px 24px", maxHeight:"88vh", overflowY:"auto"
+      }}>
+        <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:16}}>
+          <h3 className="display" style={{margin:0, fontSize:18}}>{title}</h3>
+          <button onClick={onClose} style={{border:"none", background:"transparent", fontSize:20, color:"#8A8272", lineHeight:1}}>×</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, children }){
+  return (
+    <div style={{marginBottom:12}}>
+      <label style={{display:"block", fontSize:12, fontWeight:600, color:"#7A7364", marginBottom:4}}>{label}</label>
+      {children}
+    </div>
+  );
+}
+
+const inputStyle = { width:"100%", padding:"9px 10px", border:"1px solid var(--line)", borderRadius:5, fontSize:14, background:"white" };
+
+function ClientModal({ data, onSave, onClose }){
+  const [name, setName] = useState(data?.name || "");
+  const [rfc, setRfc] = useState(data?.rfc || "");
+  const [email, setEmail] = useState(data?.email || "");
+  const [phone, setPhone] = useState(data?.phone || "");
+  const [regimen, setRegimen] = useState(data?.regimen || "");
+
+  const save = () => {
+    if (!name.trim()) return alert("El nombre es obligatorio.");
+    onSave({ id: data?.id, name: name.trim(), rfc: rfc.trim(), email: email.trim(), phone: phone.trim(), regimen: regimen.trim() });
+  };
+
+  return (
+    <ModalShell title={data ? "Editar cliente" : "Nuevo cliente"} onClose={onClose}>
+      <Field label="Nombre / Razón social"><input style={inputStyle} value={name} onChange={e=>setName(e.target.value)} autoFocus /></Field>
+      <Field label="RFC"><input style={inputStyle} className="mono" value={rfc} onChange={e=>setRfc(e.target.value.toUpperCase())} /></Field>
+      <Field label="Régimen fiscal"><input style={inputStyle} value={regimen} onChange={e=>setRegimen(e.target.value)} placeholder="Ej. Personas Morales, RESICO..." /></Field>
+      <Field label="Correo"><input style={inputStyle} type="email" value={email} onChange={e=>setEmail(e.target.value)} /></Field>
+      <Field label="Teléfono"><input style={inputStyle} value={phone} onChange={e=>setPhone(e.target.value)} /></Field>
+      <button onClick={save} style={{width:"100%", padding:"11px", background:"var(--teal)", color:"white", border:"none", borderRadius:6, fontWeight:600, fontSize:14, marginTop:6}}>
+        Guardar
+      </button>
+    </ModalShell>
+  );
+}
+
+function DeclModal({ data, clients, onSave, onClose }){
+  const [clientId, setClientId] = useState(data?.clientId || clients[0]?.id || "");
+  const [type, setType] = useState(data?.type || "Mensual (IVA/ISR)");
+  const [period, setPeriod] = useState(data?.period || "");
+  const [dueDate, setDueDate] = useState(data?.dueDate || "");
+  const [status, setStatus] = useState(data?.status || "pendiente");
+  const [notes, setNotes] = useState(data?.notes || "");
+
+  const save = () => {
+    if (!clientId) return alert("Selecciona un cliente.");
+    if (!dueDate) return alert("La fecha límite es obligatoria.");
+    onSave({ id: data?.id, clientId, type, period: period.trim(), dueDate, status, notes: notes.trim() });
+  };
+
+  return (
+    <ModalShell title={data ? "Editar declaración" : "Nueva declaración"} onClose={onClose}>
+      <Field label="Cliente">
+        <select style={inputStyle} value={clientId} onChange={e=>setClientId(e.target.value)}>
+          {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+      </Field>
+      <Field label="Tipo de declaración">
+        <select style={inputStyle} value={type} onChange={e=>setType(e.target.value)}>
+          <option>Mensual (IVA/ISR)</option>
+          <option>Anual</option>
+          <option>Declaración informativa</option>
+          <option>Nómina</option>
+          <option>Otro</option>
+        </select>
+      </Field>
+      <Field label="Periodo"><input style={inputStyle} value={period} onChange={e=>setPeriod(e.target.value)} placeholder="Ej. Julio 2026" /></Field>
+      <Field label="Fecha límite"><input style={inputStyle} type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)} /></Field>
+      <Field label="Estatus">
+        <select style={inputStyle} value={status} onChange={e=>setStatus(e.target.value)}>
+          <option value="pendiente">Pendiente</option>
+          <option value="presentada">Presentada</option>
+        </select>
+      </Field>
+      <Field label="Notas"><textarea style={{...inputStyle, minHeight:60}} value={notes} onChange={e=>setNotes(e.target.value)} /></Field>
+      <button onClick={save} style={{width:"100%", padding:"11px", background:"var(--teal)", color:"white", border:"none", borderRadius:6, fontWeight:600, fontSize:14, marginTop:6}}>
+        Guardar
+      </button>
+    </ModalShell>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>

@@ -416,6 +416,21 @@ async function extractPdfText(file){
   }
   return text;
 }
+// Some SAT PDFs render text one character per positioned item, which our joiner
+// turns into words with stray spaces between every letter (e.g. "P O S I T I V O").
+// This strips ALL whitespace for keyword/value searches so that case is handled
+// the same as normal, cleanly-spaced text.
+function grabNear(text, labelRe, valueRe, windowLen=80){
+  const m = labelRe.exec(text);
+  if (!m) return null;
+  const chunk = text.slice(m.index + m[0].length, m.index + m[0].length + windowLen).replace(/\s+/g, "");
+  const vm = chunk.match(valueRe);
+  return vm ? vm : null;
+}
+function findKeyword(text, valueRe){
+  const stripped = text.replace(/\s+/g, "");
+  return stripped.match(valueRe);
+}
 async function uploadToStorage(file, folder){
   if (!storage) return null;
   try {
@@ -452,7 +467,7 @@ function ClientModal({ data, onSave, onClose }){
     setParsingCsf(true);
     try {
       const text = await extractPdfText(file);
-      const m = /Fecha de Emisi[oó]n[\s\S]{0,80}?(\d{1,2})\s*DE\s*([A-ZÁÉÍÓÚa-záéíóú]+)\s*DE\s*(\d{4})/i.exec(text);
+      const m = grabNear(text, /Fecha de Emisi[oó]n/i, /^(\d{1,2})DE([A-ZÁÉÍÓÚa-záéíóú]+)DE(\d{4})/i, 100);
       const fecha = m ? parseSpanishDate(m[1], m[2], m[3]) : "";
       const url = await uploadToStorage(file, "csf");
       setF(prev => ({ ...prev, csfNombre: file.name, csfFecha: fecha || prev.csfFecha, csfUrl: url || prev.csfUrl }));
@@ -468,9 +483,9 @@ function ClientModal({ data, onSave, onClose }){
     setParsingOpinion(true);
     try {
       const text = await extractPdfText(file);
-      const sentidoMatch = /\b(POSITIVO|NEGATIVO)\b/i.exec(text);
+      const sentidoMatch = findKeyword(text, /(POSITIVO|NEGATIVO)/i);
       const sentido = sentidoMatch ? (sentidoMatch[1].toUpperCase() === "POSITIVO" ? "Positiva" : "Negativa") : "";
-      const fm = /Fecha y hora de emisi[oó]n[\s\S]{0,60}?(\d{1,2})\s*de\s*([a-záéíóú]+)\s*de\s*(\d{4})/i.exec(text);
+      const fm = grabNear(text, /Fecha y hora de emisi[oó]n/i, /^(\d{1,2})de([a-záéíóú]+)de(\d{4})/i, 80);
       const fecha = fm ? parseSpanishDate(fm[1], fm[2], fm[3]) : "";
       const url = await uploadToStorage(file, "opinion");
       setF(prev => ({
@@ -638,9 +653,10 @@ function DeclModal({ data, prefill, clients, onSave, onClose }){
         const lineaCaptura = grabNear(text, /Línea de\s*Captura:/i, /^([0-9A-Za-z]{14,24})/i, 50);
         const monto = grabNear(text, /Importe total\s*a pagar:/i, /^\$?([\d,]+)/i, 30).replace(/,/g,"").replace(/^\$/,"");
         let tipoImpuesto = f.tipoImpuesto;
-        if (/IEPS/i.test(text)) tipoImpuesto = "IEPS";
-        else if (/sueldos y salarios/i.test(text)) tipoImpuesto = "Retención sueldos y salarios";
-        else if (/ISR|IVA/i.test(text)) tipoImpuesto = "Federales ISR e IVA";
+        const textStripped = text.replace(/\s+/g, "");
+        if (/IEPS/i.test(textStripped)) tipoImpuesto = "IEPS";
+        else if (/sueldosysalarios/i.test(textStripped)) tipoImpuesto = "Retención sueldos y salarios";
+        else if (/ISR|IVA/i.test(textStripped)) tipoImpuesto = "Federales ISR e IVA";
 
         setF(prev => ({
           ...prev,

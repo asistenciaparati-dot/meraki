@@ -481,6 +481,8 @@ function ClientModal({ data, clients, onSave, onClose }){
   });
   const [parsingCsf, setParsingCsf] = useState(false);
   const [parsingOpinion, setParsingOpinion] = useState(false);
+  const [debugCsfText, setDebugCsfText] = useState("");
+  const [debugOpinionText, setDebugOpinionText] = useState("");
   const set = (k,v) => setF(prev => ({...prev, [k]:v}));
   const toggleImpuesto = (tipo) => {
     setF(prev => {
@@ -495,6 +497,7 @@ function ClientModal({ data, clients, onSave, onClose }){
     setParsingCsf(true);
     try {
       const text = await extractPdfText(file);
+      setDebugCsfText(text.slice(0, 1500));
       const m = grabNear(text, /Fecha de Emisi[oó]n/i, /^(\d{1,2})DE([A-ZÁÉÍÓÚa-záéíóú]+)DE(\d{4})/i, 100);
       const fecha = m ? parseSpanishDate(m[1], m[2], m[3]) : "";
       const url = await uploadToStorage(file, "csf");
@@ -511,6 +514,7 @@ function ClientModal({ data, clients, onSave, onClose }){
     setParsingOpinion(true);
     try {
       const text = await extractPdfText(file);
+      setDebugOpinionText(text.slice(0, 1500));
       const sentidoMatch = findKeyword(text, /(POSITIVO|NEGATIVO)/i);
       const sentido = sentidoMatch ? (sentidoMatch[1].toUpperCase() === "POSITIVO" ? "Positiva" : "Negativa") : "";
       const fm = grabNear(text, /Fecha y hora de emisi[oó]n/i, /^(\d{1,2})de([a-záéíóú]+)de(\d{4})/i, 80);
@@ -558,12 +562,24 @@ function ClientModal({ data, clients, onSave, onClose }){
           {parsingCsf && <div style={{fontSize:12, color:"var(--teal)", marginTop:4}}>Leyendo…</div>}
           {f.csfNombre && !parsingCsf && <div style={{fontSize:12, color:"var(--green)", marginTop:4}}>✓ {f.csfNombre}{f.csfFecha ? ` · Emitida: ${fmtDate(f.csfFecha)}` : ""}</div>}
           {f.csfUrl && <div style={{fontSize:12, marginTop:2}}><a href={f.csfUrl} target="_blank" rel="noopener" style={{color:"var(--teal)"}}>Ver documento</a></div>}
+          {debugCsfText && (
+            <details style={{marginTop:6}}>
+              <summary style={{fontSize:11, color:"#8A8272", cursor:"pointer"}}>Ver texto leído (para diagnóstico)</summary>
+              <textarea readOnly value={debugCsfText} style={{...inputStyle, minHeight:80, fontSize:11, marginTop:4}} onFocus={e=>e.target.select()} />
+            </details>
+          )}
         </Field>
         <Field label="Opinión de Cumplimiento (PDF)">
           <input type="file" accept="application/pdf" onChange={e=>handleOpinion(e.target.files[0])} style={inputStyle} />
           {parsingOpinion && <div style={{fontSize:12, color:"var(--teal)", marginTop:4}}>Leyendo…</div>}
           {f.opinionNombre && !parsingOpinion && <div style={{fontSize:12, color:"var(--green)", marginTop:4}}>✓ {f.opinionNombre}{f.opinionFecha ? ` · Emitida: ${fmtDate(f.opinionFecha)}` : ""}</div>}
           {f.opinionUrl && <div style={{fontSize:12, marginTop:2}}><a href={f.opinionUrl} target="_blank" rel="noopener" style={{color:"var(--teal)"}}>Ver documento</a></div>}
+          {debugOpinionText && (
+            <details style={{marginTop:6}}>
+              <summary style={{fontSize:11, color:"#8A8272", cursor:"pointer"}}>Ver texto leído (para diagnóstico)</summary>
+              <textarea readOnly value={debugOpinionText} style={{...inputStyle, minHeight:80, fontSize:11, marginTop:4}} onFocus={e=>e.target.select()} />
+            </details>
+          )}
         </Field>
       </div>
 

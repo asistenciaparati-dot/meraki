@@ -44,6 +44,14 @@
   .chip{padding:5px 10px;border-radius:12px;font-size:12px;font-weight:600;border:1px solid var(--line);background:white;color:#7A7364;}
   .chip.active{border-color:var(--teal);background:var(--teal);color:white;}
   @media (prefers-reduced-motion: reduce){*{animation-duration:.001ms !important;transition-duration:.001ms !important;}}
+
+  .sidebar{ width:200px; }
+  @media (max-width: 720px){
+    .app-shell{ flex-direction:column; }
+    .sidebar{ width:100%; height:auto !important; position:sticky; top:0; z-index:20; border-right:none !important; border-bottom:1px solid var(--line); }
+    .sidebar-nav{ flex-direction:row !important; overflow-x:auto; padding:6px 10px 10px !important; }
+    .sidebar-nav button{ flex-shrink:0; }
+  }
 </style>
 </head>
 <body>
@@ -186,9 +194,9 @@ function App(){
   if (loading) return <div style={{display:"flex",height:"100vh",alignItems:"center",justifyContent:"center",color:"var(--teal)"}}>Cargando…</div>;
 
   return (
-    <div style={{minHeight:"100vh"}}>
-      <Header tab={tab} setTab={setTab} cloudEnabled={CLOUD_ENABLED} />
-      <main style={{maxWidth:1000, margin:"0 auto", padding:"20px 16px 80px"}}>
+    <div className="app-shell" style={{minHeight:"100vh", display:"flex"}}>
+      <Sidebar tab={tab} setTab={setTab} cloudEnabled={CLOUD_ENABLED} />
+      <main style={{flex:1, minWidth:0, padding:"24px 20px 80px", maxWidth:1000, margin:"0 auto", width:"100%"}}>
         {tab === "dashboard" && <Dashboard decls={decls} clients={clients} clientName={clientName} upsertDecl={declsC.upsert} setModal={setModal} />}
         {tab === "clientes" && <ClientsView clients={clients} decls={decls} setModal={setModal} deleteClient={async (id)=>{ if(confirm("¿Eliminar este cliente y sus declaraciones?")){ await clientsC.remove(id); const toDel = decls.filter(d=>d.clientId===id); await Promise.all(toDel.map(d=>declsC.remove(d.id))); } }} />}
         {tab === "declaraciones" && <DeclsView decls={decls} clients={clients} clientName={clientName} setModal={setModal} deleteDecl={async(id)=>{ if(confirm("¿Eliminar esta declaración?")) await declsC.remove(id); }} upsertDecl={declsC.upsert} />}
@@ -198,15 +206,15 @@ function App(){
       </main>
 
       {modal?.type === "client" && <ClientModal data={modal.data} onSave={async(c)=>{await clientsC.upsert(c); setModal(null);}} onClose={() => setModal(null)} />}
-      {modal?.type === "decl" && <DeclModal data={modal.data} clients={clients} onSave={async(d)=>{await declsC.upsert(d); setModal(null);}} onClose={() => setModal(null)} />}
+      {modal?.type === "decl" && <DeclModal data={modal.data} prefill={modal.prefill} clients={clients} onSave={async(d)=>{await declsC.upsert(d); setModal(null);}} onClose={() => setModal(null)} />}
       {modal?.type === "cxp" && <CxpModal data={modal.data} onSave={async(c)=>{await cxpC.upsert(c); setModal(null);}} onClose={() => setModal(null)} />}
       {modal?.type === "prospecto" && <ProspectoModal data={modal.data} onSave={async(p)=>{await prospectosC.upsert(p); setModal(null);}} onClose={() => setModal(null)} />}
     </div>
   );
 }
 
-/* ============ HEADER ============ */
-function Header({ tab, setTab, cloudEnabled }){
+/* ============ SIDEBAR ============ */
+function Sidebar({ tab, setTab, cloudEnabled }){
   const tabs = [
     { id:"dashboard", label:"Panel" },
     { id:"clientes", label:"Clientes" },
@@ -216,26 +224,23 @@ function Header({ tab, setTab, cloudEnabled }){
     { id:"prospeccion", label:"Prospección" },
   ];
   return (
-    <header style={{borderBottom:"1px solid var(--line)", background:"var(--paper)", position:"sticky", top:0, zIndex:10}}>
-      <div style={{maxWidth:1000, margin:"0 auto", padding:"18px 16px 0"}}>
-        <div style={{display:"flex", justifyContent:"space-between", alignItems:"baseline", flexWrap:"wrap", gap:8}}>
-          <h1 className="display" style={{margin:0, fontSize:22, fontWeight:700, color:"var(--ink)"}}>MERAKI</h1>
-          <span className="mono" style={{fontSize:11, color: cloudEnabled ? "var(--green)" : "var(--amber)", textTransform:"uppercase", letterSpacing:".05em"}}>
-            {cloudEnabled ? "● Sincronizado en la nube" : "● Guardado local (sin nube)"}
-          </span>
-        </div>
-        <nav style={{display:"flex", gap:2, marginTop:14, overflowX:"auto"}}>
-          {tabs.map(t => (
-            <button key={t.id} onClick={() => setTab(t.id)}
-              style={{ padding:"8px 12px", border:"none", background:"transparent", whiteSpace:"nowrap",
-                borderBottom: tab===t.id ? "2px solid var(--teal)" : "2px solid transparent",
-                color: tab===t.id ? "var(--ink)" : "#8A8272", fontWeight: tab===t.id ? 600 : 500, fontSize:13.5 }}>
-              {t.label}
-            </button>
-          ))}
-        </nav>
+    <aside className="sidebar" style={{borderRight:"1px solid var(--line)", background:"var(--paper)", flexShrink:0, position:"sticky", top:0, height:"100vh", overflowY:"auto"}}>
+      <div style={{padding:"22px 18px 10px"}}>
+        <h1 className="display" style={{margin:0, fontSize:22, fontWeight:700, color:"var(--ink)"}}>MERAKI</h1>
+        <span className="mono" style={{fontSize:10.5, color: cloudEnabled ? "var(--green)" : "var(--amber)", textTransform:"uppercase", letterSpacing:".05em", display:"block", marginTop:6}}>
+          {cloudEnabled ? "● Sincronizado" : "● Local"}
+        </span>
       </div>
-    </header>
+      <nav className="sidebar-nav" style={{display:"flex", flexDirection:"column", gap:2, padding:"10px 10px", marginTop:4}}>
+        {tabs.map(t => (
+          <button key={t.id} onClick={() => setTab(t.id)}
+            style={{ padding:"10px 12px", border:"none", borderRadius:6, background: tab===t.id ? "var(--teal)" : "transparent", textAlign:"left", whiteSpace:"nowrap",
+              color: tab===t.id ? "white" : "#5C5648", fontWeight: tab===t.id ? 600 : 500, fontSize:14 }}>
+            {t.label}
+          </button>
+        ))}
+      </nav>
+    </aside>
   );
 }
 
@@ -372,14 +377,21 @@ function ClientsView({ clients, decls, setModal, deleteClient }){
                 <div style={{fontWeight:600, fontSize:15}}>{c.name}</div>
                 {c.rfc && <div className="mono" style={{fontSize:12, color:"#7A7364", marginTop:2}}>{c.rfc}</div>}
                 {c.regimen && <div style={{fontSize:12, color:"#7A7364", marginTop:2}}>{c.regimen}</div>}
-                {c.opinionCumplimiento && <div style={{fontSize:11, color: c.opinionCumplimiento==="Positiva" ? "var(--green)" : c.opinionCumplimiento==="Negativa" ? "var(--red)" : "#8A8272", marginTop:2, fontWeight:600}}>Opinión: {c.opinionCumplimiento}</div>}
+                {c.opinionCumplimiento && <div style={{fontSize:11, color: c.opinionCumplimiento==="Positiva" ? "var(--green)" : c.opinionCumplimiento==="Negativa" ? "var(--red)" : "#8A8272", marginTop:2, fontWeight:600}}>Opinión: {c.opinionCumplimiento}{c.opinionFecha ? ` (${fmtDate(c.opinionFecha)})` : ""}</div>}
+                {c.csfFecha && <div style={{fontSize:11, color:"#8A8272", marginTop:2}}>CSF emitida: {fmtDate(c.csfFecha)}</div>}
               </div>
               <div style={{display:"flex", gap:6, flexShrink:0}}>
                 <button onClick={() => setModal({type:"client", data:c})} style={{border:"none", background:"transparent", color:"var(--teal)", fontSize:13, fontWeight:600}}>Editar</button>
                 <button onClick={() => deleteClient(c.id)} style={{border:"none", background:"transparent", color:"var(--red)", fontSize:13, fontWeight:600}}>Eliminar</button>
               </div>
             </div>
-            {pend > 0 && <span className="stamp" style={{color:"var(--amber)", marginTop:8}}>{pend} pendiente{pend>1?"s":""}</span>}
+            <div style={{display:"flex", alignItems:"center", gap:10, marginTop:8, flexWrap:"wrap"}}>
+              {pend > 0 && <span className="stamp" style={{color:"var(--amber)"}}>{pend} pendiente{pend>1?"s":""}</span>}
+              <button onClick={() => setModal({type:"decl", data:null, prefill:{clientId:c.id}})}
+                style={{border:"1px solid var(--teal)", background:"white", color:"var(--teal)", borderRadius:4, padding:"4px 10px", fontSize:12, fontWeight:600}}>
+                📄 Subir acuse
+              </button>
+            </div>
           </div>
         );
       })}
@@ -387,12 +399,45 @@ function ClientsView({ clients, decls, setModal, deleteClient }){
   );
 }
 
+const MESES_NUM = { ENERO:1,FEBRERO:2,MARZO:3,ABRIL:4,MAYO:5,JUNIO:6,JULIO:7,AGOSTO:8,SEPTIEMBRE:9,OCTUBRE:10,NOVIEMBRE:11,DICIEMBRE:12 };
+function parseSpanishDate(day, monthName, year){
+  const mNum = MESES_NUM[(monthName||"").toUpperCase()];
+  if (!mNum || !day || !year) return "";
+  return `${year}-${String(mNum).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+}
+async function extractPdfText(file){
+  const buf = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  let text = "";
+  for (let i=1; i<=pdf.numPages; i++){
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    text += content.items.map(it => it.str).join(" ") + "\n";
+  }
+  return text;
+}
+async function uploadToStorage(file, folder){
+  if (!storage) return null;
+  try {
+    const path = `${folder}/${uid()}_${file.name}`;
+    const ref = storage.ref().child(path);
+    await ref.put(file);
+    return await ref.getDownloadURL();
+  } catch(e) {
+    console.warn("No se pudo subir a Storage:", e);
+    return null;
+  }
+}
+
 function ClientModal({ data, onSave, onClose }){
   const [f, setF] = useState(() => data || {
     name:"", rfc:"", regimen:"", actividadEconomica:"", telefono:"", correoBuzon:"",
     obligacionesImpuesto:[], obligacionesAdmin:{}, opinionCumplimiento:"", vencimientoFiel:"",
-    coeficienteIsr:"", observaciones:"", cuotaMensual:""
+    coeficienteIsr:"", observaciones:"", cuotaMensual:"",
+    csfUrl:"", csfNombre:"", csfFecha:"", opinionUrl:"", opinionNombre:"", opinionFecha:""
   });
+  const [parsingCsf, setParsingCsf] = useState(false);
+  const [parsingOpinion, setParsingOpinion] = useState(false);
   const set = (k,v) => setF(prev => ({...prev, [k]:v}));
   const toggleImpuesto = (tipo) => {
     setF(prev => {
@@ -401,6 +446,46 @@ function ClientModal({ data, onSave, onClose }){
     });
   };
   const toggleAdmin = (key) => setF(prev => ({...prev, obligacionesAdmin: {...(prev.obligacionesAdmin||{}), [key]: !((prev.obligacionesAdmin||{})[key])}}));
+
+  const handleCsf = async (file) => {
+    if (!file) return;
+    setParsingCsf(true);
+    try {
+      const text = await extractPdfText(file);
+      const m = /Fecha de Emisi[oó]n[\s\S]{0,80}?(\d{1,2})\s*DE\s*([A-ZÁÉÍÓÚa-záéíóú]+)\s*DE\s*(\d{4})/i.exec(text);
+      const fecha = m ? parseSpanishDate(m[1], m[2], m[3]) : "";
+      const url = await uploadToStorage(file, "csf");
+      setF(prev => ({ ...prev, csfNombre: file.name, csfFecha: fecha || prev.csfFecha, csfUrl: url || prev.csfUrl }));
+      if (!fecha) alert("Se subió el archivo, pero no pude leer la fecha de emisión automáticamente. Puedes revisarla en el PDF.");
+    } catch(e) {
+      console.error(e);
+      alert("No se pudo leer el PDF de la Constancia. Se puede subir de todas formas más tarde.");
+    } finally { setParsingCsf(false); }
+  };
+
+  const handleOpinion = async (file) => {
+    if (!file) return;
+    setParsingOpinion(true);
+    try {
+      const text = await extractPdfText(file);
+      const sentidoMatch = /\b(POSITIVO|NEGATIVO)\b/i.exec(text);
+      const sentido = sentidoMatch ? (sentidoMatch[1].toUpperCase() === "POSITIVO" ? "Positiva" : "Negativa") : "";
+      const fm = /Fecha y hora de emisi[oó]n[\s\S]{0,60}?(\d{1,2})\s*de\s*([a-záéíóú]+)\s*de\s*(\d{4})/i.exec(text);
+      const fecha = fm ? parseSpanishDate(fm[1], fm[2], fm[3]) : "";
+      const url = await uploadToStorage(file, "opinion");
+      setF(prev => ({
+        ...prev,
+        opinionNombre: file.name,
+        opinionFecha: fecha || prev.opinionFecha,
+        opinionUrl: url || prev.opinionUrl,
+        opinionCumplimiento: sentido || prev.opinionCumplimiento
+      }));
+      if (!sentido) alert("Se subió el archivo, pero no pude leer el resultado (Positiva/Negativa) automáticamente. Selecciónalo manual abajo.");
+    } catch(e) {
+      console.error(e);
+      alert("No se pudo leer el PDF de la Opinión. Se puede subir de todas formas más tarde.");
+    } finally { setParsingOpinion(false); }
+  };
 
   const save = () => {
     if (!f.name.trim()) return alert("El nombre es obligatorio.");
@@ -421,6 +506,21 @@ function ClientModal({ data, onSave, onClose }){
       <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:10}}>
         <Field label="Teléfono"><input style={inputStyle} value={f.telefono} onChange={e=>set("telefono",e.target.value)} /></Field>
         <Field label="Correo buzón"><input style={inputStyle} type="email" value={f.correoBuzon} onChange={e=>set("correoBuzon",e.target.value)} /></Field>
+      </div>
+
+      <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:10, border:"1px solid var(--line)", borderRadius:6, padding:10, marginBottom:12, background:"var(--paper-2)"}}>
+        <Field label="Constancia de Situación Fiscal (PDF)">
+          <input type="file" accept="application/pdf" onChange={e=>handleCsf(e.target.files[0])} style={inputStyle} />
+          {parsingCsf && <div style={{fontSize:12, color:"var(--teal)", marginTop:4}}>Leyendo…</div>}
+          {f.csfNombre && !parsingCsf && <div style={{fontSize:12, color:"var(--green)", marginTop:4}}>✓ {f.csfNombre}{f.csfFecha ? ` · Emitida: ${fmtDate(f.csfFecha)}` : ""}</div>}
+          {f.csfUrl && <div style={{fontSize:12, marginTop:2}}><a href={f.csfUrl} target="_blank" rel="noopener" style={{color:"var(--teal)"}}>Ver documento</a></div>}
+        </Field>
+        <Field label="Opinión de Cumplimiento (PDF)">
+          <input type="file" accept="application/pdf" onChange={e=>handleOpinion(e.target.files[0])} style={inputStyle} />
+          {parsingOpinion && <div style={{fontSize:12, color:"var(--teal)", marginTop:4}}>Leyendo…</div>}
+          {f.opinionNombre && !parsingOpinion && <div style={{fontSize:12, color:"var(--green)", marginTop:4}}>✓ {f.opinionNombre}{f.opinionFecha ? ` · Emitida: ${fmtDate(f.opinionFecha)}` : ""}</div>}
+          {f.opinionUrl && <div style={{fontSize:12, marginTop:2}}><a href={f.opinionUrl} target="_blank" rel="noopener" style={{color:"var(--teal)"}}>Ver documento</a></div>}
+        </Field>
       </div>
 
       <Field label="Obligaciones de declaración (para el checklist mensual)">
@@ -444,7 +544,7 @@ function ClientModal({ data, onSave, onClose }){
       </Field>
 
       <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:10}}>
-        <Field label="Opinión de cumplimiento">
+        <Field label="Opinión de cumplimiento (se llena sola al subir el PDF de arriba)">
           <select style={inputStyle} value={f.opinionCumplimiento} onChange={e=>set("opinionCumplimiento",e.target.value)}>
             <option value="">Selecciona...</option>
             {OPINION_CUMPLIMIENTO.map(o => <option key={o} value={o}>{o}</option>)}
@@ -492,15 +592,28 @@ function DeclsView({ decls, clients, clientName, setModal, deleteDecl }){
   );
 }
 
-function DeclModal({ data, clients, onSave, onClose }){
+function DeclModal({ data, prefill, clients, onSave, onClose }){
   const { mes, anio } = currentPeriod();
-  const [f, setF] = useState(() => data || {
+  const [f, setF] = useState(() => ({
     clientId: clients[0]?.id || "", tipoImpuesto: TIPOS_IMPUESTO[0], tipoDeclaracion: "Normal",
     periodo: mes, ejercicio: String(anio), fechaLimite: "", lineaCaptura: "", monto: "",
-    pagoStatus: "pendiente", notas: "", acuseUrl: "", acuseNombre: ""
-  });
+    pagoStatus: "pendiente", notas: "", acuseUrl: "", acuseNombre: "",
+    ...(prefill || {}), ...(data || {})
+  }));
   const [parsing, setParsing] = useState(false);
   const set = (k,v) => setF(prev => ({...prev, [k]:v}));
+
+  // Grabs text right after a label, strips stray whitespace some PDFs insert between
+  // characters, then applies a tight pattern on the cleaned chunk. More robust than
+  // matching directly against raw spacing, which varies by PDF generator.
+  const grabNear = (text, labelRe, valueRe, windowLen=60) => {
+    const m = labelRe.exec(text);
+    if (!m) return "";
+    const chunkRaw = text.slice(m.index + m[0].length, m.index + m[0].length + windowLen);
+    const chunk = chunkRaw.replace(/[ \t]+/g, "");
+    const vm = chunk.match(valueRe);
+    return vm ? (vm[1] || vm[0]) : "";
+  };
 
   const handleAcuse = async (file) => {
     if (!file) return;
@@ -515,13 +628,15 @@ function DeclModal({ data, clients, onSave, onClose }){
           const content = await page.getTextContent();
           text += content.items.map(it => it.str).join(" ") + "\n";
         }
-        const grab = (re) => { const m = text.match(re); return m ? m[1].trim() : ""; };
-        const tipoDecl = grab(/Tipo de declaración:\s*(Normal|Complementaria)/i);
-        const periodo = grab(/Período de la declaración:\s*([A-Za-zÁÉÍÓÚáéíóú]+)/i);
-        const ejercicio = grab(/Ejercicio:\s*(\d{4})/i);
-        const vigenteMatch = text.match(/Vigente hasta:\s*(\d{2})\/(\d{2})\/(\d{4})/i);
-        const lineaCaptura = grab(/Línea de\s*Captura:\s*([\d\s]{10,25})/i).replace(/\s+/g," ").trim();
-        const monto = grab(/Importe total\s*a pagar:\s*\$?\s*([\d,]+)/i).replace(/,/g,"");
+        const tipoDecl = grabNear(text, /Tipo de declaración:/i, /^(Normal|Complementaria)/i);
+        const periodo = grabNear(text, /Per[ií]odo de la declaración:/i, /^([A-Za-zÁÉÍÓÚáéíóú]+)/i);
+        const ejercicio = grabNear(text, /Ejercicio:/i, /^(\d{4})/i);
+        const vigente = grabNear(text, /Vigente hasta:/i, /^(\d{2})\/(\d{2})\/(\d{4})/i, 40);
+        const vigenteParts = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(
+          (() => { const m = /Vigente hasta:/i.exec(text); return m ? text.slice(m.index+m[0].length, m.index+m[0].length+40).replace(/[ \t]+/g,"") : ""; })()
+        );
+        const lineaCaptura = grabNear(text, /Línea de\s*Captura:/i, /^([0-9A-Za-z]{14,24})/i, 50);
+        const monto = grabNear(text, /Importe total\s*a pagar:/i, /^\$?([\d,]+)/i, 30).replace(/,/g,"").replace(/^\$/,"");
         let tipoImpuesto = f.tipoImpuesto;
         if (/IEPS/i.test(text)) tipoImpuesto = "IEPS";
         else if (/sueldos y salarios/i.test(text)) tipoImpuesto = "Retención sueldos y salarios";
@@ -532,7 +647,7 @@ function DeclModal({ data, clients, onSave, onClose }){
           tipoDeclaracion: tipoDecl || prev.tipoDeclaracion,
           periodo: periodo || prev.periodo,
           ejercicio: ejercicio || prev.ejercicio,
-          fechaLimite: vigenteMatch ? `${vigenteMatch[3]}-${vigenteMatch[2]}-${vigenteMatch[1]}` : prev.fechaLimite,
+          fechaLimite: vigenteParts ? `${vigenteParts[3]}-${vigenteParts[2]}-${vigenteParts[1]}` : prev.fechaLimite,
           lineaCaptura: lineaCaptura || prev.lineaCaptura,
           monto: monto || prev.monto,
           tipoImpuesto,

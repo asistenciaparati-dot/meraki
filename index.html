@@ -20,15 +20,15 @@
 
 <style>
   :root{
-    --ink:#1B2A41;
-    --paper:#FAF7F2;
-    --paper-2:#F1ECE2;
-    --teal:#2F6E6E;
-    --teal-dark:#1F4D4D;
+    --ink:#152A4E;
+    --paper:#FFFFFF;
+    --paper-2:#EEF3F9;
+    --teal:#1E4E8C;
+    --teal-dark:#123A6B;
     --amber:#C77D00;
     --red:#B5392F;
-    --green:#4F7358;
-    --line:#DFD7C6;
+    --green:#3D7A55;
+    --line:#DCE3EC;
   }
   *{box-sizing:border-box;}
   body{margin:0;background:var(--paper);color:var(--ink);font-family:'Inter',sans-serif;-webkit-font-smoothing:antialiased;}
@@ -205,7 +205,7 @@ function App(){
         {tab === "prospeccion" && <ProspectosView prospectos={prospectosC.items} upsertProspecto={prospectosC.upsert} deleteProspecto={prospectosC.remove} setModal={setModal} />}
       </main>
 
-      {modal?.type === "client" && <ClientModal data={modal.data} onSave={async(c)=>{await clientsC.upsert(c); setModal(null);}} onClose={() => setModal(null)} />}
+      {modal?.type === "client" && <ClientModal data={modal.data} clients={clients} onSave={async(c)=>{await clientsC.upsert(c); setModal(null);}} onClose={() => setModal(null)} />}
       {modal?.type === "decl" && <DeclModal data={modal.data} prefill={modal.prefill} clients={clients} onSave={async(d)=>{await declsC.upsert(d); setModal(null);}} onClose={() => setModal(null)} />}
       {modal?.type === "cxp" && <CxpModal data={modal.data} onSave={async(c)=>{await cxpC.upsert(c); setModal(null);}} onClose={() => setModal(null)} />}
       {modal?.type === "prospecto" && <ProspectoModal data={modal.data} onSave={async(p)=>{await prospectosC.upsert(p); setModal(null);}} onClose={() => setModal(null)} />}
@@ -292,12 +292,36 @@ function Dashboard({ decls, clients, clientName, upsertDecl, setModal }){
 
   const checklistClients = clients.filter(c => (c.obligacionesImpuesto||[]).length > 0);
 
+  const fielAlerts = useMemo(() => {
+    return clients
+      .filter(c => c.vencimientoFiel)
+      .map(c => ({ client: c, dias: daysUntil(c.vencimientoFiel) }))
+      .filter(x => x.dias !== null && x.dias <= 60)
+      .sort((a,b) => a.dias - b.dias);
+  }, [clients]);
+
   return (
     <div>
-      <div style={{display:"grid", gridTemplateColumns:"repeat(2, 1fr)", gap:10, marginBottom:24}}>
+      <div style={{display:"grid", gridTemplateColumns: fielAlerts.length ? "repeat(3, 1fr)" : "repeat(2, 1fr)", gap:10, marginBottom:24}}>
         <StatCard label="Línea de captura vencida" value={counts.vencida} color="var(--red)" />
         <StatCard label="Pendientes de pago" value={counts.pendiente} color="var(--amber)" />
+        {fielAlerts.length > 0 && <StatCard label="FIEL por vencer (60 días)" value={fielAlerts.length} color="var(--red)" />}
       </div>
+
+      {fielAlerts.length > 0 && (
+        <div style={{marginBottom:24}}>
+          <h2 className="display" style={{fontSize:18, margin:"0 0 10px"}}>⚠️ FIEL próximas a vencer</h2>
+          {fielAlerts.map(({client, dias}) => (
+            <div key={client.id} style={{display:"flex", justifyContent:"space-between", alignItems:"center", padding:"10px 14px", background:"white", marginBottom:6, borderRadius:4, border:"1px solid var(--line)", borderLeft:"3px solid var(--red)"}}>
+              <div style={{fontWeight:600, fontSize:14}}>{client.name}</div>
+              <div className="mono" style={{fontSize:12, color: dias < 0 ? "var(--red)" : "var(--amber)", fontWeight:600}}>
+                {dias < 0 ? `Vencida hace ${Math.abs(dias)}d` : `Vence en ${dias}d`} · {fmtDate(client.vencimientoFiel)}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
 
       <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:10}}>
         <h2 className="display" style={{fontSize:18, margin:0}}>Checklist de {mes} {anio}</h2>
@@ -374,7 +398,7 @@ function ClientsView({ clients, decls, setModal, deleteClient }){
           <div key={c.id} style={{border:"1px solid var(--line)", borderRadius:6, padding:"12px 14px", background:"white", marginBottom:8}}>
             <div style={{display:"flex", justifyContent:"space-between", alignItems:"flex-start"}}>
               <div>
-                <div style={{fontWeight:600, fontSize:15}}>{c.name}</div>
+                <div style={{fontWeight:600, fontSize:15}}>{c.folio ? <span className="mono" style={{color:"var(--teal)", marginRight:6}}>#{c.folio}</span> : null}{c.name}</div>
                 {c.rfc && <div className="mono" style={{fontSize:12, color:"#7A7364", marginTop:2}}>{c.rfc}</div>}
                 {c.regimen && <div style={{fontSize:12, color:"#7A7364", marginTop:2}}>{c.regimen}</div>}
                 {c.opinionCumplimiento && <div style={{fontSize:11, color: c.opinionCumplimiento==="Positiva" ? "var(--green)" : c.opinionCumplimiento==="Negativa" ? "var(--red)" : "#8A8272", marginTop:2, fontWeight:600}}>Opinión: {c.opinionCumplimiento}{c.opinionFecha ? ` (${fmtDate(c.opinionFecha)})` : ""}</div>}
@@ -444,9 +468,13 @@ async function uploadToStorage(file, folder){
   }
 }
 
-function ClientModal({ data, onSave, onClose }){
+function ClientModal({ data, clients, onSave, onClose }){
+  const nextFolio = useMemo(() => {
+    const nums = (clients||[]).map(c => parseInt(c.folio, 10)).filter(n => !isNaN(n));
+    return nums.length ? String(Math.max(...nums) + 1).padStart(3,"0") : "001";
+  }, [clients]);
   const [f, setF] = useState(() => data || {
-    name:"", rfc:"", regimen:"", actividadEconomica:"", telefono:"", correoBuzon:"",
+    folio: nextFolio, name:"", rfc:"", regimen:"", actividadEconomica:"", telefono:"", correoBuzon:"",
     obligacionesImpuesto:[], obligacionesAdmin:{}, opinionCumplimiento:"", vencimientoFiel:"",
     coeficienteIsr:"", observaciones:"", cuotaMensual:"",
     csfUrl:"", csfNombre:"", csfFecha:"", opinionUrl:"", opinionNombre:"", opinionFecha:""
@@ -509,6 +537,7 @@ function ClientModal({ data, onSave, onClose }){
 
   return (
     <ModalShell title={data ? "Editar cliente" : "Nuevo cliente"} onClose={onClose} wide>
+      <Field label="Folio"><input style={inputStyle} className="mono" value={f.folio||""} onChange={e=>set("folio",e.target.value)} /></Field>
       <Field label="Nombre / Razón social"><input style={inputStyle} value={f.name} onChange={e=>set("name",e.target.value)} autoFocus /></Field>
       <Field label="RFC"><input style={inputStyle} className="mono" value={f.rfc} onChange={e=>set("rfc",e.target.value.toUpperCase())} /></Field>
       <Field label="Régimen fiscal">
